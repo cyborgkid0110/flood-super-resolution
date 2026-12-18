@@ -1,0 +1,7 @@
+name: edsr
+scale: auto
+in_channels: auto
+out_channels: auto
+filters: 128  # 4GB GPU: filters=64 n_resblocks=16
+n_resblocks: 32
+res_scale: 1.0

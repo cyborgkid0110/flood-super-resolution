@@ -1,0 +1,7 @@
+name: resunet
+scale: auto
+in_channels: auto
+out_channels: auto
+filters: 128  # 4GB GPU: filters=64
+depth: 4
+filter_growth: 1
