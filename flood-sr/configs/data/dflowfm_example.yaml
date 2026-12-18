@@ -1,0 +1,36 @@
+name: dflowfm_example
+source: dflowfm
+variables:
+  depth: mesh2d_waterdepth
+dx_hr: 1.0
+scale: 4
+dx_lr: null
+bbox: null
+crs: null
+time:
+  tolerance_s: 1
+  stride: 1
+  range: null
+  drop_initial_dry: true
+events:
+  - name: storm_a
+    hr: /path/to/storm_a/hr/output
+    lr: /path/to/storm_a/lr/output
+    split: train
+  - name: storm_b
+    hr: /path/to/storm_b/hr/output
+    lr: /path/to/storm_b/lr/output
+    split: val
+split:
+  mode: by_event
+  ratios:
+    train: 0.7
+    val: 0.3
+  seed: 42
+patch_lr: 64
+sampling:
+  min_valid_frac: 0.5
+  min_wet_frac: 0.0
+  wet_threshold: 0.01
+normalize:
+  depth_scale: auto
