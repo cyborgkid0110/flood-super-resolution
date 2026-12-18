@@ -1,0 +1,12 @@
+name: portland_png
+source: png
+archive: Input/crop-resize.zip
+hr_dir: crop-resize/crop-resize/x1
+lr_dir: crop-resize/crop-resize/x4
+split:
+  mode: random
+  ratios: {train: 0.7, val: 0.3}
+  counts: {train: 700, val: 300}
+  seed: 42
+patch_lr: null
+colormap: null
