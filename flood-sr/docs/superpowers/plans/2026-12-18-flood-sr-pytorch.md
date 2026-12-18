@@ -219,7 +219,7 @@ flood-sr/
   - `scale_from_dx(dx_hr: float, dx_lr: float, rtol: float = 1e-6) -> int`.
   - `@dataclass(frozen=True) ModelSpec(name: str, hparams: dict, scale: int, in_channels: int, out_channels: int)`.
   - `resolve_model_spec(model_cfg: Mapping, *, data_scale: int, data_channels: int, patch_lr: int | None) -> ModelSpec` — implements spec §7.3 checks 2–5; `"auto"` resolves from data.
-  - `check_ckpt_compat(ckpt_meta: Mapping, *, data_scale: int, data_channels: int, variables: list[str]) -> None` (spec §7.3 check 6).
+  - `check_ckpt_compat(ckpt_meta: Mapping, *, data_scale: int, data_channels: int, variables: list[str], normalizer: dict | None = None) -> None` (spec §7.3 check 6).
   - `save_checkpoint(path, *, model, model_spec: ModelSpec, normalizer: dict, variables: list[str], optimizer=None, scheduler=None, scaler=None, epoch=0, step=0, best_val=inf, cfg: dict)`; `load_checkpoint(path, map_location="cpu") -> dict`; `model_from_checkpoint(ckpt: dict) -> tuple[SRModel, ModelSpec]`.
 
 - [ ] **Step 1: Write failing tests**
