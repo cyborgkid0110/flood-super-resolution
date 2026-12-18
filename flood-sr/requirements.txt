@@ -11,3 +11,4 @@ tensorboard
 pyyaml
 pytest
 numba
+numba-celltree
