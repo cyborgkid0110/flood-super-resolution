@@ -35,6 +35,7 @@ def save_checkpoint(
     best_val: float = math.inf,
     cfg: Mapping[str, Any] | None = None,
     dx_hr: float | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> Path:
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -51,6 +52,7 @@ def save_checkpoint(
         "epoch": int(epoch),
         "step": int(step),
         "best_val": float(best_val),
+        "extra": dict(extra or {}),
     }
     torch.save(payload, out)
     return out

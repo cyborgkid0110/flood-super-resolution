@@ -14,6 +14,8 @@ train:
   epochs: 800
   steps_per_epoch: 100
   grad_accum: 1
+  val_every: 1
+  val_max_samples: null
   optimizer:
     name: adam
     betas: [0.9, 0.999]
@@ -31,5 +33,5 @@ eval:
 
 infer:
   tile_lr: 128
-  overlap: 16
+  overlap: 32
   hr_mask: null

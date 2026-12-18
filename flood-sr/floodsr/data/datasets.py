@@ -17,7 +17,7 @@ _MAX_DRAWS = 50
 
 
 class SRDataset(Dataset):
-    def __init__(self, manifest: Manifest, split: str, train: bool, length: int | None) -> None:
+    def __init__(self, manifest: Manifest, split: str, train: bool, length: int | None, seed: int = 0) -> None:
         if split not in manifest.splits:
             raise KeyError(f"unknown split '{split}', known: {sorted(manifest.splits)}")
         self.channels = manifest.channels
@@ -29,9 +29,7 @@ class SRDataset(Dataset):
         self.train = train
         self._length = length
         self._tiles: list[Any] = []
-        self._rng: np.random.Generator | None = None
-        self._rng_key: int | None = None
-        self._seed = 0
+        self._seed = seed
 
     def _train_len(self) -> int:
         raise NotImplementedError
@@ -49,16 +47,8 @@ class SRDataset(Dataset):
 
     def __getitem__(self, index: int) -> dict:
         if self.train:
-            return self._train_item(self._random())
+            return self._train_item(np.random.default_rng([self._seed, index]))
         return self._eval_item(self._tiles[index])
-
-    def _random(self) -> np.random.Generator:
-        info = get_worker_info()
-        key = None if info is None else info.seed
-        if self._rng is None or key != self._rng_key:
-            self._rng = np.random.default_rng(self._seed if key is None else key)
-            self._rng_key = key
-        return self._rng
 
     def _pack(self, lr: np.ndarray, hr: np.ndarray, mask: np.ndarray, meta: dict) -> dict:
         norm = self.normalizer.normalize
@@ -80,8 +70,8 @@ def _patch_and_sampling(data_cfg) -> tuple[int | None, Any]:
 
 @register_dataset("png")
 class PngPairDataset(SRDataset):
-    def __init__(self, manifest: Manifest, split: str, data_cfg, train: bool, length: int | None) -> None:
-        super().__init__(manifest, split, train, length)
+    def __init__(self, manifest: Manifest, split: str, data_cfg, train: bool, length: int | None, seed: int = 0) -> None:
+        super().__init__(manifest, split, train, length, seed)
         self.patch_lr, _ = _patch_and_sampling(data_cfg)
         self.colormap = manifest.meta.get("colormap")
         if not train:
@@ -132,8 +122,8 @@ class PngPairDataset(SRDataset):
 
 @register_dataset("grid")
 class GridPairDataset(SRDataset):
-    def __init__(self, manifest: Manifest, split: str, data_cfg, train: bool, length: int | None) -> None:
-        super().__init__(manifest, split, train, length)
+    def __init__(self, manifest: Manifest, split: str, data_cfg, train: bool, length: int | None, seed: int = 0) -> None:
+        super().__init__(manifest, split, train, length, seed)
         self.patch_lr, sampling = _patch_and_sampling(data_cfg)
         self.min_valid_frac = float(sampling.get("min_valid_frac", 0.5))
         self.min_wet_frac = float(sampling.get("min_wet_frac", 0.0))
@@ -239,5 +229,7 @@ class GridPairDataset(SRDataset):
         return self._pack(np.nan_to_num(lr, nan=0.0), np.nan_to_num(hr, nan=0.0), mask, meta)
 
 
-def build_dataset(manifest: Manifest, split: str, data_cfg, train: bool, length: int | None = None) -> SRDataset:
-    return get_dataset_cls(manifest.source)(manifest, split, data_cfg, train, length)
+def build_dataset(
+    manifest: Manifest, split: str, data_cfg, train: bool, length: int | None = None, seed: int = 0
+) -> SRDataset:
+    return get_dataset_cls(manifest.source)(manifest, split, data_cfg, train, length, seed)
