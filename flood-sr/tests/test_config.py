@@ -31,9 +31,10 @@ def test_top_level_keys(cfg_dir):
     assert load_config(["ckpt=a.pt"], cfg_dir).ckpt == "a.pt"
 
 
-def test_bad_arg_raises(cfg_dir):
+@pytest.mark.parametrize("arg", ["oops", "=4", "train..batch_size=2", "train.=2"])
+def test_bad_arg_raises(cfg_dir, arg):
     with pytest.raises(ValueError):
-        load_config(["oops"], cfg_dir)
+        load_config([arg], cfg_dir)
 
 
 def test_registry_unknown_lists_known():

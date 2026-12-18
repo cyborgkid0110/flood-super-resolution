@@ -13,8 +13,8 @@ def load_config(args: list[str], config_dir: Path = CONFIG_DIR) -> DictConfig:
     dotlist: list[str] = []
     for arg in args:
         key, sep, value = arg.partition("=")
-        if not sep:
-            raise ValueError(f"expected key=value, got '{arg}'")
+        if not sep or not all(key.split(".")):
+            raise ValueError(f"expected key=value with a non-empty dotted key, got '{arg}'")
         if key in GROUPS:
             selected[key] = value
         else:
