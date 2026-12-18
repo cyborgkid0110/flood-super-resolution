@@ -1,0 +1,13 @@
+numpy
+xarray
+netCDF4
+xugrid
+omegaconf
+scikit-image
+pillow
+matplotlib
+tqdm
+tensorboard
+pyyaml
+pytest
+numba
