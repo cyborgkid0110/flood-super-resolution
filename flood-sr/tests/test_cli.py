@@ -63,7 +63,7 @@ def test_cli_end_to_end_png(tmp_path):
         "--config-dir", str(cfg_dir), "train", "model=tiny", "data=synth_png",
         f"paths.prepared_dir={prep}", f"paths.runs_dir={runs}",
         "train.epochs=1", "train.steps_per_epoch=1", "train.batch_size=1",
-        "system.device=cpu", "system.num_workers=0", "system.amp=false",
+        "system.device=cpu", "system.num_workers=0", "system.amp_dtype=off",
     )
     assert r_train.returncode == 0, r_train.stderr
     run_dirs = [p for p in runs.iterdir() if p.is_dir()]
@@ -195,7 +195,7 @@ def test_infer_dflowfm_dir_preserves_source_crs(tmp_path):
         dx_hr=1.0,
     )
     out = tmp_path / "sr.nc"
-    cfg = load_config([f"ckpt={ckpt}", f"input={lr_dir}", f"output={out}", "system.device=cpu", "system.amp=false"])
+    cfg = load_config([f"ckpt={ckpt}", f"input={lr_dir}", f"output={out}", "system.device=cpu", "system.amp_dtype=off"])
     infer(cfg)
     with GridNcReader(out) as r:
         assert r.spec.crs == "EPSG:32140"

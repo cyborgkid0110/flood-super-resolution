@@ -19,7 +19,8 @@ from floodsr.data.scale import check_ckpt_compat, resolve_model_spec
 from floodsr.data.transforms import Normalizer
 from floodsr.engine.checkpoint import load_checkpoint, save_checkpoint
 from floodsr.engine.evaluator import PSNR_CAP, make_loader, predict_loader, sample_metrics
-from floodsr.engine.inference import amp_dtype, autocast_ctx, resolve_device
+from floodsr.engine.amp import amp_dtype, autocast_ctx
+from floodsr.engine.inference import resolve_device
 from floodsr.losses import masked_l1
 from floodsr.models import build_model
 from floodsr.registry import get_model_cls
@@ -29,7 +30,7 @@ from floodsr.utils.seed import seed_everything
 log = logging.getLogger(__name__)
 
 METRIC_COLUMNS = ["epoch", "step", "lr", "train_loss", "val_loss", "val_psnr", "val_ssim", "epoch_time_s"]
-OOM_HINT = "CUDA out of memory: lower train.batch_size, data.patch_lr or model.filters (or set system.amp=true)"
+OOM_HINT = "CUDA out of memory: lower train.batch_size, data.patch_lr or model.filters (or set system.amp_dtype=auto)"
 
 
 def make_lr_scheduler(optimizer: torch.optim.Optimizer, milestones: list[int], lrs: list[float]) -> LambdaLR:
@@ -67,10 +68,12 @@ def _mean_finite(values: list[float]) -> float:
     return float(np.mean(finite)) if finite else math.nan
 
 
-def validate(model, loader: DataLoader, normalizer: Normalizer, cfg, *, multiple: int, device: torch.device) -> dict:
+def validate(
+    model, loader: DataLoader, normalizer: Normalizer, cfg, *, multiple: int, device: torch.device, dtype: torch.dtype | None
+) -> dict:
     loss_sum = count = 0.0
     psnr, ssim = [], []
-    for s in predict_loader(model, loader, multiple=multiple, device=device, amp=bool(cfg.system.amp)):
+    for s in predict_loader(model, loader, multiple=multiple, device=device, dtype=dtype):
         mask = s["mask"][None]
         n = float(mask.sum()) * s["hr"].shape[0]
         loss_sum += float(masked_l1(s["sr"][None], s["hr"][None], mask)) * n
@@ -81,14 +84,14 @@ def validate(model, loader: DataLoader, normalizer: Normalizer, cfg, *, multiple
     return {"loss": loss_sum / count if count else math.nan, "psnr": _mean_finite(psnr), "ssim": _mean_finite(ssim)}
 
 
-def _train_epoch(model, loader, optimizer, scheduler, scaler, *, accum: int, device: torch.device, amp: bool) -> tuple[float, int, float]:
+def _train_epoch(model, loader, optimizer, scheduler, scaler, *, accum: int, device: torch.device, dtype: torch.dtype | None) -> tuple[float, int, float]:
     model.train()
     total = torch.zeros((), device=device)
     steps, last_lr = 0, optimizer.param_groups[0]["lr"]
     optimizer.zero_grad(set_to_none=True)
     for i, batch in enumerate(loader, 1):
         lr, hr, mask = (batch[k].to(device, non_blocking=True) for k in ("lr", "hr", "mask"))
-        with autocast_ctx(device, amp):
+        with autocast_ctx(device, dtype):
             sr = model(lr)
         loss = masked_l1(sr.float(), hr, mask)
         (scaler.scale(loss / accum) if scaler else loss / accum).backward()
@@ -154,7 +157,8 @@ def _train(cfg) -> Path:
     model = build_model({"name": spec.name, **spec.hparams}, spec.in_channels, spec.out_channels, spec.scale).to(device)
     optimizer = _build_optimizer(model, tcfg.optimizer)
     scheduler = make_lr_scheduler(optimizer, list(tcfg.lr_schedule.milestones), list(tcfg.lr_schedule.lrs))
-    dtype = amp_dtype(device, bool(cfg.system.amp))
+    dtype = amp_dtype(device, cfg.system.amp_dtype)
+    log.info("amp dtype: %s%s", dtype or "off", " (GradScaler)" if dtype == torch.float16 else "")
     scaler = torch.amp.GradScaler(device.type) if dtype == torch.float16 else None
 
     epoch = step = 0
@@ -201,13 +205,13 @@ def _train(cfg) -> Path:
             epoch_start = time.perf_counter()
             sampler.start = epoch * len(sampler)
             train_loss, n_steps, last_lr = _train_epoch(
-                model, train_loader, optimizer, scheduler, scaler, accum=accum, device=device, amp=bool(cfg.system.amp)
+                model, train_loader, optimizer, scheduler, scaler, accum=accum, device=device, dtype=dtype
             )
             step += n_steps
             epoch += 1
             val = None
             if epoch % val_every == 0 or epoch == int(tcfg.epochs):
-                val = validate(model, val_loader, normalizer, cfg, multiple=multiple, device=device)
+                val = validate(model, val_loader, normalizer, cfg, multiple=multiple, device=device, dtype=dtype)
             improved = val is not None and val["loss"] < best_val
             if improved:
                 best_val, best_epoch, bad_epochs = val["loss"], epoch, 0

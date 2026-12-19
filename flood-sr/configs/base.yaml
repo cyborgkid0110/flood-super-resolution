@@ -7,7 +7,7 @@ system:
   device: cuda
   num_workers: 2
   seed: 42
-  amp: true
+  amp_dtype: auto  # auto | bf16 | fp16 | off
 
 train:
   batch_size: 4

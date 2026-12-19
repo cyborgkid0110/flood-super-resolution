@@ -1,5 +1,4 @@
 from collections.abc import Callable, Iterable, Iterator
-import contextlib
 from glob import glob
 import logging
 import os
@@ -13,6 +12,7 @@ from tqdm import tqdm
 
 from floodsr.data.scale import ModelSpec, check_ckpt_compat, scale_from_dx
 from floodsr.data.transforms import Normalizer
+from floodsr.engine.amp import amp_dtype, autocast_ctx
 from floodsr.engine.checkpoint import load_checkpoint, model_from_checkpoint
 from floodsr.errors import CompatibilityError, DataPrepError, UsageError
 from floodsr.io.dflowfm import find_map_files, median_face_size, mesh_bounds, open_map, source_crs
@@ -33,17 +33,6 @@ def resolve_device(name: str) -> torch.device:
         log.warning("CUDA not available, falling back to cpu")
         return torch.device("cpu")
     return torch.device(name)
-
-
-def amp_dtype(device: torch.device, amp: bool) -> torch.dtype | None:
-    if not amp or device.type != "cuda":
-        return None
-    return torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
-
-
-def autocast_ctx(device: torch.device, amp: bool):
-    dtype = amp_dtype(device, amp)
-    return torch.autocast(device.type, dtype=dtype) if dtype is not None else contextlib.nullcontext()
 
 
 def pad_to_multiple(x: torch.Tensor, multiple: int) -> torch.Tensor:
@@ -85,7 +74,7 @@ def predict_array(
     overlap: int,
     multiple: int,
     device: torch.device,
-    amp: bool,
+    dtype: torch.dtype | None,
 ) -> np.ndarray:
     c, h, w = lr.shape
     tile = max(tile_lr // multiple * multiple, multiple)
@@ -100,7 +89,7 @@ def predict_array(
     for y0 in _starts(ph, th, th - overlap):
         for x0 in _starts(pw, tw, tw - overlap):
             patch = x[..., y0 : y0 + th, x0 : x0 + tw].to(device)
-            with autocast_ctx(device, amp):
+            with autocast_ctx(device, dtype):
                 sr = model(patch)
             ys, xs = slice(y0 * scale, (y0 + th) * scale), slice(x0 * scale, (x0 + tw) * scale)
             out[:, ys, xs] += sr[0].float().cpu().numpy() * window
@@ -143,6 +132,7 @@ def _reject_overwriting_input(kind: str, source: str, output: str) -> None:
 
 def _make_predict(model: SRModel, spec: ModelSpec, normalizer: Normalizer, cfg, device: torch.device) -> Callable:
     multiple = get_model_cls(spec.name).input_multiple(**spec.hparams)
+    dtype = amp_dtype(device, cfg.system.amp_dtype)
 
     def run(lr: np.ndarray) -> np.ndarray:
         sr = predict_array(
@@ -153,7 +143,7 @@ def _make_predict(model: SRModel, spec: ModelSpec, normalizer: Normalizer, cfg, 
             overlap=int(cfg.infer.overlap),
             multiple=multiple,
             device=device,
-            amp=bool(cfg.system.amp),
+            dtype=dtype,
         )
         return normalizer.denormalize(sr)
 

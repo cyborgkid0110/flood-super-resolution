@@ -55,7 +55,7 @@ python main.py infer ckpt=$RUN/checkpoints/best.pt input=/path/to/lr.nc output=s
 
 Configs are merged in order with OmegaConf:
 
-1. `configs/base.yaml` — paths (`raw_root`, `prepared_dir`, `runs_dir`), system (`device`, `num_workers`, `seed`, `amp`), `train`, `eval`, `infer`.
+1. `configs/base.yaml` — paths (`raw_root`, `prepared_dir`, `runs_dir`), system (`device`, `num_workers`, `seed`, `amp_dtype`), `train`, `eval`, `infer`.
 2. `configs/model/<name>.yaml` — `resunet`, `edsr`, `rcan` (loaded under `model`).
 3. `configs/data/<name>.yaml` — `portland_png`, `dflowfm_example` (loaded under `data`).
 4. CLI dotlist overrides — `key.subkey=value` (top-level keys like `ckpt=`, `input=`, `output=`, `split=`, `resume=`, `tag=`).
@@ -66,7 +66,7 @@ Set `paths.prepared_dir` on WSL ext4 (default `~/data/flood-sr`) to avoid slow `
 
 ## Measured 4 GB GPU Settings
 
-Measured in WSL2 on an **NVIDIA RTX 500 Ada Generation Laptop GPU (4 GB)** with `portland_png` (LR 64×64 → HR 256×256, scale 4×, `system.amp=true` bf16, `train.batch_size=4`, 2 epochs × 5 train steps + 300 val samples):
+Measured in WSL2 on an **NVIDIA RTX 500 Ada Generation Laptop GPU (4 GB)** with `portland_png` (LR 64×64 → HR 256×256, scale 4×, `system.amp_dtype=auto` (bf16), `train.batch_size=4`, 2 epochs × 5 train steps + 300 val samples):
 
 | Model | Config | Peak VRAM (MiB) | Epoch 2 time (s) | Smaller 4 GB fallback (for larger patches/scales) |
 |---|---|---:|---:|---|

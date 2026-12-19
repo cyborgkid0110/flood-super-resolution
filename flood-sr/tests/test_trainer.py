@@ -219,9 +219,9 @@ def test_skipped_fp16_steps_do_not_advance_scheduler_or_step_count():
     sched = trainer.make_lr_scheduler(opt, [1], [1e-3, 1e-4])
     batches = [{"lr": torch.rand(2, 1, 4, 4), "hr": torch.rand(2, 1, 4, 4), "mask": torch.ones(2, 1, 4, 4)} for _ in range(3)]
     loader = DataLoader(batches, batch_size=None)
-    _, steps, _ = trainer._train_epoch(model, loader, opt, sched, FakeScaler(skip=True), accum=1, device=torch.device("cpu"), amp=False)
+    _, steps, _ = trainer._train_epoch(model, loader, opt, sched, FakeScaler(skip=True), accum=1, device=torch.device("cpu"), dtype=None)
     assert steps == 0 and sched.last_epoch == 0
-    _, steps, _ = trainer._train_epoch(model, loader, opt, sched, FakeScaler(skip=False), accum=1, device=torch.device("cpu"), amp=False)
+    _, steps, _ = trainer._train_epoch(model, loader, opt, sched, FakeScaler(skip=False), accum=1, device=torch.device("cpu"), dtype=None)
     assert steps == 3 and sched.last_epoch == 3
 
 

@@ -250,7 +250,7 @@ def test_odd_resunet_output_shape_and_finiteness():
     image = np.ones((1, 37, 53), dtype=np.float32)
     model = build_model(cfg.model, 1, 1, 3)
     result = inference.predict_array(
-        model, image, scale=3, tile_lr=32, overlap=8, multiple=16, device=torch.device("cpu"), amp=False
+        model, image, scale=3, tile_lr=32, overlap=8, multiple=16, device=torch.device("cpu"), dtype=None
     )
     assert result.shape == (1, 111, 159)
     assert np.isfinite(result).all()

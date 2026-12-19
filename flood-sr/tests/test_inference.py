@@ -33,7 +33,7 @@ def test_predict_array_tiled_equals_full():
     model = tiny_edsr()
     centre_tap(model)
     lr = np.random.default_rng(0).uniform(0, 1, (1, 40, 40)).astype(np.float32)
-    kw = dict(scale=2, multiple=1, device=torch.device("cpu"), amp=False)
+    kw = dict(scale=2, multiple=1, device=torch.device("cpu"), dtype=None)
     tiled = predict_array(model, lr, tile_lr=16, overlap=4, **kw)
     with torch.no_grad():
         full = model(torch.from_numpy(lr)[None])[0].numpy()
@@ -44,7 +44,7 @@ def test_predict_array_tiled_equals_full():
 def test_predict_array_context_model_close_to_full():
     model = tiny_edsr()
     lr = np.random.default_rng(1).uniform(0, 1, (1, 40, 40)).astype(np.float32)
-    kw = dict(scale=2, multiple=1, device=torch.device("cpu"), amp=False)
+    kw = dict(scale=2, multiple=1, device=torch.device("cpu"), dtype=None)
     tiled = predict_array(model, lr, tile_lr=24, overlap=12, **kw)
     with torch.no_grad():
         full = model(torch.from_numpy(lr)[None])[0].numpy()
@@ -55,7 +55,7 @@ def test_predict_array_context_model_close_to_full():
 def test_predict_array_odd_size():
     model = ResUNet(2, 2, 3, filters=4, depth=2).eval()
     lr = np.random.default_rng(0).uniform(0, 1, (2, 37, 53)).astype(np.float32)
-    out = predict_array(model, lr, scale=3, tile_lr=16, overlap=4, multiple=4, device=torch.device("cpu"), amp=False)
+    out = predict_array(model, lr, scale=3, tile_lr=16, overlap=4, multiple=4, device=torch.device("cpu"), dtype=None)
     assert out.shape == (2, 37 * 3, 53 * 3)
     assert np.isfinite(out).all()
 
@@ -63,7 +63,7 @@ def test_predict_array_odd_size():
 def test_predict_array_nan_input_and_small_image():
     model = tiny_edsr()
     lr = np.full((1, 5, 6), np.nan, dtype=np.float32)
-    out = predict_array(model, lr, scale=2, tile_lr=64, overlap=8, multiple=1, device=torch.device("cpu"), amp=False)
+    out = predict_array(model, lr, scale=2, tile_lr=64, overlap=8, multiple=1, device=torch.device("cpu"), dtype=None)
     assert out.shape == (1, 10, 12) and np.isfinite(out).all()
 
 

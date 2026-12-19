@@ -21,7 +21,7 @@ def make_cfg(tmp_path: Path, data_name: str, model: dict, patch_lr=None, epochs=
     base = OmegaConf.load(CONFIG_DIR / "base.yaml")
     extra = {
         "paths": {"prepared_dir": str(tmp_path / "prep"), "runs_dir": str(tmp_path / "runs")},
-        "system": {"device": "cpu", "num_workers": 0, "amp": True, "seed": 0},
+        "system": {"device": "cpu", "num_workers": 0, "amp_dtype": "auto", "seed": 0},
         "train": {"batch_size": 2, "epochs": epochs, "steps_per_epoch": steps,
                   "lr_schedule": {"milestones": [3], "lrs": [1e-3, 5e-4]}, **train},
         "eval": {"save_figures": 2},

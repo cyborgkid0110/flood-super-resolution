@@ -14,7 +14,8 @@ from floodsr.data.manifest import Manifest
 from floodsr.data.scale import check_ckpt_compat
 from floodsr.data.transforms import Normalizer
 from floodsr.engine.checkpoint import load_checkpoint, model_from_checkpoint
-from floodsr.engine.inference import autocast_ctx, forward_padded, resolve_device
+from floodsr.engine.amp import amp_dtype, autocast_ctx
+from floodsr.engine.inference import forward_padded, resolve_device
 from floodsr.metrics import compute_metrics
 from floodsr.models.base import SRModel
 from floodsr.registry import get_model_cls
@@ -62,11 +63,11 @@ def _plain_meta(meta: Mapping, i: int) -> dict:
 
 
 @torch.no_grad()
-def predict_loader(model: SRModel, loader: DataLoader, *, multiple: int, device: torch.device, amp: bool) -> Iterator[dict]:
+def predict_loader(model: SRModel, loader: DataLoader, *, multiple: int, device: torch.device, dtype: torch.dtype | None) -> Iterator[dict]:
     model.eval()
     for batch in loader:
         lr = batch["lr"].to(device, non_blocking=True)
-        with autocast_ctx(device, amp):
+        with autocast_ctx(device, dtype):
             sr = forward_padded(model, lr, multiple).float().cpu()
         for i in range(sr.shape[0]):
             yield {"meta": _plain_meta(batch["meta"], i), "lr": batch["lr"][i], "hr": batch["hr"][i],
@@ -117,8 +118,9 @@ def evaluate(cfg) -> dict:
 
     multiple = get_model_cls(spec.name).input_multiple(**spec.hparams)
     loader = make_loader(ds, 1, int(cfg.system.num_workers), device)
+    dtype = amp_dtype(device, cfg.system.amp_dtype)
     rows, per_method = [], {m: {} for m in METHODS}
-    for index, s in enumerate(predict_loader(model, loader, multiple=multiple, device=device, amp=bool(cfg.system.amp))):
+    for index, s in enumerate(predict_loader(model, loader, multiple=multiple, device=device, dtype=dtype)):
         mask = s["mask"].numpy()
         preds = {"sr": s["sr"].numpy(), "bicubic": bicubic(s["lr"][None], spec.scale)[0].numpy()}
         for method, pred in preds.items():
