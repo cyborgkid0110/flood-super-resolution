@@ -2,6 +2,6 @@ name: resunet
 scale: auto
 in_channels: auto
 out_channels: auto
-filters: 128  # 4GB GPU: filters=64
+filters: 128  # 4GB GPU (AMP, batch 4, 64->256): fits as-is (~150 MB peak); smaller: filters=64
 depth: 4
 filter_growth: 1

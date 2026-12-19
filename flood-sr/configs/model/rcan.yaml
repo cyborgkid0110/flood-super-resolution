@@ -2,7 +2,7 @@ name: rcan
 scale: auto
 in_channels: auto
 out_channels: auto
-filters: 128  # 4GB GPU: filters=64 n_groups=5
+filters: 128  # 4GB GPU (AMP, batch 4, 64->256): fits as-is (~1110 MB peak); smaller: filters=64 n_groups=5
 n_groups: 10
 n_rcab: 5
 reduction: 16

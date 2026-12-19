@@ -2,6 +2,8 @@ from pathlib import Path
 
 from omegaconf import DictConfig, OmegaConf
 
+from floodsr.errors import UsageError
+
 CONFIG_DIR = Path(__file__).resolve().parent.parent / "configs"
 GROUPS = ("model", "data")
 
@@ -14,7 +16,7 @@ def load_config(args: list[str], config_dir: Path = CONFIG_DIR) -> DictConfig:
     for arg in args:
         key, sep, value = arg.partition("=")
         if not sep or not all(key.split(".")):
-            raise ValueError(f"expected key=value with a non-empty dotted key, got '{arg}'")
+            raise UsageError(f"expected key=value with a non-empty dotted key, got '{arg}'")
         if key in GROUPS:
             selected[key] = value
         else:

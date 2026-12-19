@@ -3,6 +3,7 @@ from glob import glob
 from pathlib import Path
 import re
 
+import netCDF4
 import numpy as np
 import xarray as xr
 import xugrid as xu
@@ -153,3 +154,16 @@ def mesh_bounds(uds: xu.UgridDataset) -> tuple[float, float, float, float]:
 
 def median_face_size(uds: xu.UgridDataset) -> float:
     return float(np.median(np.sqrt(uds.grid.area)))
+
+
+def source_crs(path: str | Path) -> str | None:
+    for file in find_map_files(path):
+        with netCDF4.Dataset(file) as ds:
+            projection = ds.variables.get("projected_coordinate_system")
+            if projection is None:
+                continue
+            for attr in ("EPSG_code", "crs_wkt", "wkt"):
+                value = getattr(projection, attr, None)
+                if value is not None and (text := str(value).strip()):
+                    return text
+    return None

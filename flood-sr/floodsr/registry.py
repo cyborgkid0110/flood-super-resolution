@@ -1,6 +1,8 @@
 from collections.abc import Callable
 from typing import Any
 
+from floodsr.errors import UnknownNameError
+
 _REGISTRIES: dict[str, dict[str, Any]] = {"model": {}, "preparer": {}, "dataset": {}}
 
 
@@ -15,7 +17,7 @@ def _register(kind: str, name: str) -> Callable[[Any], Any]:
 def _get(kind: str, name: str) -> Any:
     table = _REGISTRIES[kind]
     if name not in table:
-        raise KeyError(f"unknown {kind} '{name}', known: {sorted(table)}")
+        raise UnknownNameError(f"unknown {kind} '{name}', known: {sorted(table)}")
     return table[name]
 
 

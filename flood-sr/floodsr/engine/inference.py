@@ -14,8 +14,8 @@ from tqdm import tqdm
 from floodsr.data.scale import ModelSpec, check_ckpt_compat, scale_from_dx
 from floodsr.data.transforms import Normalizer
 from floodsr.engine.checkpoint import load_checkpoint, model_from_checkpoint
-from floodsr.errors import CompatibilityError, DataPrepError
-from floodsr.io.dflowfm import find_map_files, median_face_size, mesh_bounds, open_map
+from floodsr.errors import CompatibilityError, DataPrepError, UsageError
+from floodsr.io.dflowfm import find_map_files, median_face_size, mesh_bounds, open_map, source_crs
 from floodsr.io.gridnc import GridNcReader, GridNcWriter, GridSpec
 from floodsr.io.png import depth_to_rgb, read_png, rgb_to_depth, write_png
 from floodsr.io.rasterize import aligned_grids, face_index_map, rasterize
@@ -138,7 +138,7 @@ def _reject_overwriting_input(kind: str, source: str, output: str) -> None:
     elif kind == "png" and Path(source).expanduser().is_dir():
         inputs += [resolved(f) for f in Path(source).expanduser().glob("*.png")]
     if resolved(output) in inputs:
-        raise ValueError(f"infer output {output} is also an input, choose another output path")
+        raise UsageError(f"infer output {output} is also an input, choose another output path")
 
 
 def _make_predict(model: SRModel, spec: ModelSpec, normalizer: Normalizer, cfg, device: torch.device) -> Callable:
@@ -233,17 +233,12 @@ def _source_variables(ckpt) -> dict[str, str]:
     return {v: mapping[v] for v in ckpt["variables"]}
 
 
-def _crs_string(grid) -> str | None:
-    crs = getattr(grid, "crs", None)
-    return None if crs is None else crs.to_string()
-
-
 def _infer_dflowfm(cfg, ckpt, spec, predict) -> Path:
     dx_hr = ckpt["dx_hr"]
     sources = _source_variables(ckpt)
     variables = list(sources)
     uds = open_map(cfg.input, variables=list(sources.values()))
-    hr_spec, lr_spec = aligned_grids(mesh_bounds(uds), dx_hr, spec.scale, _crs_string(uds.grid))
+    hr_spec, lr_spec = aligned_grids(mesh_bounds(uds), dx_hr, spec.scale, source_crs(cfg.input))
     face = median_face_size(uds)
     if abs(face - lr_spec.dx) > 0.5 * lr_spec.dx:
         log.warning("median face size %.3g deviates from checkpoint LR dx %.3g", face, lr_spec.dx)

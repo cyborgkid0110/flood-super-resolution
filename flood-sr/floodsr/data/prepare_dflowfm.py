@@ -6,7 +6,6 @@ from pathlib import Path
 import re
 from tempfile import TemporaryDirectory, TemporaryFile
 
-import netCDF4
 import numpy as np
 import xarray as xr
 import xugrid as xu
@@ -23,6 +22,7 @@ from floodsr.io.dflowfm import (
     mesh_bounds,
     open_map,
     select_time_indices,
+    source_crs,
 )
 from floodsr.io.gridnc import GridNcReader, GridNcWriter
 from floodsr.io.rasterize import aligned_grids, face_index_map, rasterize
@@ -113,16 +113,6 @@ def _bounds(hr: _Map, lr: _Map) -> tuple[float, float, float, float]:
     return max(hx0, lx0), max(hy0, ly0), min(hx1, lx1), min(hy1, ly1)
 
 
-def _source_crs(files: list[Path]) -> str | None:
-    for path in dict.fromkeys(files):
-        with netCDF4.Dataset(path) as ds:
-            projection = ds.variables.get("projected_coordinate_system")
-            epsg = getattr(projection, "EPSG_code", None)
-            if epsg is not None and (code := str(epsg).strip()):
-                return code
-    return None
-
-
 def _write_event(event, cfg, folder: Path, dx_hr: float, scale: int, variables: dict[str, str]) -> list[int]:
     hr_source, lr_source = (
         CONFIG_DIR.parent.parent / Path(event[side]).expanduser()
@@ -140,7 +130,7 @@ def _write_event(event, cfg, folder: Path, dx_hr: float, scale: int, variables: 
             raise DataPrepError("No common timestamps selected by time.range and time.stride")
 
         crs = cfg.get("crs")
-        crs = str(crs) if crs is not None else _source_crs(hr_files + lr_files)
+        crs = str(crs) if crs is not None else (source_crs(hr_source) or source_crs(lr_source))
         bounds = cfg.get("bbox")
         if bounds is None:
             bounds = _bounds(hr, lr)

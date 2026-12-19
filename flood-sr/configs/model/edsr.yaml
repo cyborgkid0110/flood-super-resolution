@@ -2,6 +2,6 @@ name: edsr
 scale: auto
 in_channels: auto
 out_channels: auto
-filters: 128  # 4GB GPU: filters=64 n_resblocks=16
+filters: 128  # 4GB GPU (AMP, batch 4, 64->256): fits as-is (~634 MB peak); smaller: filters=64 n_resblocks=16
 n_resblocks: 32
 res_scale: 1.0
