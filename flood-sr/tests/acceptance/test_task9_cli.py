@@ -94,7 +94,10 @@ def construct_checkpoint(path, manifest, cfg, *, dx_hr=None):
 def test_cli_reports_model_scale_mismatch(tmp_path):
     manifest = Manifest("png", 4, 3, ["r", "g", "b"], {"kind": "png", "scale": 255}, {})
     manifest.save(tmp_path / "portland_png" / "manifest.yaml")
-    result = cli("train", "model=resunet", "data=portland_png", "model.scale=2", f"paths.prepared_dir={tmp_path}")
+    result = cli(
+        "train", "model=resunet", "data=portland_png", "model.scale=2",
+        f"paths.prepared_dir={tmp_path}", "system.device=cpu",
+    )
     assert_cli_error(result, "scale")
     assert "2" in result.stderr and "4" in result.stderr
 

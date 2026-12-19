@@ -1,0 +1,78 @@
+name: Deploy to homeserver
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  manual-ci:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.private
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: manual-ci
+    if: >-
+      ${{ !cancelled() && github.event.repository.private && (
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.manual-ci.result == 'success') ||
+        (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' &&
+          github.event.workflow_run.head_repository.full_name == github.repository)
+      ) }}
+    runs-on: [self-hosted, linux, homeserver]
+    concurrency:
+      group: deploy-homeserver
+      cancel-in-progress: false
+    steps:
+      - name: Update checkout and smoke test
+        shell: bash
+        env:
+          DEPLOY_DIR: ${{ vars.DEPLOY_DIR }}
+          DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          DEPLOY_TOKEN: ${{ github.token }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          cd -P -- "${DEPLOY_DIR:-$HOME/Documents/workspace/github/flood-sr}"
+          if [[ $(git rev-parse --show-toplevel) != "$PWD" ]]; then
+            echo "DEPLOY_DIR must be the root of the deployment checkout: $PWD" >&2
+            exit 1
+          fi
+          changes=$(git status --porcelain --untracked-files=all)
+          if [[ -n "$changes" ]]; then
+            printf 'Deployment checkout has local changes:\n%s\n' "$changes" >&2
+            exit 1
+          fi
+
+          repo_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          auth=$(printf 'x-access-token:%s' "$DEPLOY_TOKEN" | base64 -w 0)
+          printf '::add-mask::%s\n' "$auth"
+          export DEPLOY_AUTH_HEADER="AUTHORIZATION: basic $auth"
+          git -c http.extraheader= -c http.followRedirects=false -c credential.helper= \
+            --config-env="http.$repo_url.extraheader=DEPLOY_AUTH_HEADER" \
+            fetch --no-tags --depth=1 "$repo_url" refs/heads/main
+          unset DEPLOY_TOKEN DEPLOY_AUTH_HEADER auth
+          if [[ $(git rev-parse FETCH_HEAD) != "$DEPLOY_SHA" ]]; then
+            echo 'Skipping deployment because main has moved since CI ran.'
+            exit 0
+          fi
+
+          requirements=flood-sr/requirements.txt
+          stamp=$(git rev-parse --git-path flood-sr-installed-requirements)
+          target=$(git rev-parse "${DEPLOY_SHA}:$requirements")
+          if [[ ! -f "$stamp" ]]; then
+            git rev-parse "HEAD:$requirements" > "$stamp.tmp"
+            mv -- "$stamp.tmp" "$stamp"
+          fi
+          git checkout --detach --no-overwrite-ignore "$DEPLOY_SHA"
+          if [[ $(cat -- "$stamp") != "$target" ]]; then
+            : > "$stamp"
+            "$HOME/miniforge3/envs/flood-sr/bin/python" -m pip install -r "$requirements"
+            printf '%s\n' "$target" > "$stamp.tmp"
+            mv -- "$stamp.tmp" "$stamp"
+          fi
+          bash flood-sr/scripts/smoke.sh

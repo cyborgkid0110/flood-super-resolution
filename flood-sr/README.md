@@ -51,6 +51,26 @@ python main.py infer ckpt=$RUN/checkpoints/best.pt input=/path/to/lr.nc output=s
 
 `validate` loads the training `data` config and `paths.prepared_dir` from the checkpoint when `data=` is omitted, or evaluates against another prepared dataset when `data=<other>` is supplied.
 
+## Production CI/CD
+
+GitHub Actions runs the full test suite with Python 3.12 and CPU PyTorch on every push and pull request. After CI passes for a push to `main` in the private repository, the deployment job updates homeserver to that commit and runs a one-epoch EDSR training job on the V100 followed by pytest. Pull request jobs run on GitHub-hosted runners. Keep the homeserver runner restricted to this private repository and give workflow write access only to trusted collaborators.
+
+1. Copy `scripts/install_runner.sh` from this revision to `~/install-flood-sr-runner.sh` on `homeserver` as `quanh`.
+2. Make `cyborgkid0110/flood-super-resolution` private before registering the runner.
+3. In **Settings → Actions → Runners → New self-hosted runner**, select **Linux** and copy the registration token. Run the installer on `homeserver` as `quanh`.
+
+   ```bash
+   read -rsp 'Runner registration token: ' RUNNER_TOKEN
+   printf '\n'
+   bash ~/install-flood-sr-runner.sh https://github.com/cyborgkid0110/flood-super-resolution "$RUNNER_TOKEN"
+   unset RUNNER_TOKEN
+   ```
+
+   The installer configures `~/actions-runner` with the `homeserver` label and starts the `flood-sr-runner.service` user unit. Run `loginctl enable-linger "$USER"` to keep the runner active after logout and start it at boot. If host policy denies that command, ask the host administrator to enable lingering. Check the service with `systemctl --user status flood-sr-runner.service` or `journalctl --user -u flood-sr-runner.service`.
+4. In **Actions → Deploy to homeserver → Run workflow**, select `main` to run CI and deploy the current commit. Subsequent successful `main` pushes deploy automatically.
+
+The deploy job uses the existing `~/miniforge3/envs/flood-sr` environment and `~/Documents/workspace/github/flood-sr` checkout. To use another checkout, set the repository Actions variable `DEPLOY_DIR` to its absolute path. Deployment refuses local changes, skips commits superseded on `main`, and uses the job token for the private fetch. It installs requirements when their contents change and keeps the production CUDA PyTorch build.
+
 ## Configuration Layout and Overrides
 
 Configs are merged in order with OmegaConf:
