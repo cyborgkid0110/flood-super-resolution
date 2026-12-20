@@ -12,6 +12,8 @@ Goal: train and evaluate ResUNet/EDSR/RCAN on a real D-Flow FM fine/coarse (x4) 
 - **Hydraulic handoff.** Gate 6 verified `events.yaml` (SHA-256 prefix `11da71a3`). With `rain.min_class: heavy`, 21 observed storms and 18 Atlas 14 designs give 39 events split 24/9/6. All 18 designs and six observed heavy storms are in train. Train has no observed extreme storm. Validation and test contain only observed storms.
 - **Campaign.** The coarse phase started at 13:17Z with `--jobs 2` and CPU sets 0–19 and 20–39. Fine runs follow coarse. F4 needs both train and validation data for a training run with validation.
 - **F2.** The anchored `/data/` rule in `flood-sr/.gitignore` keeps `configs/data/` visible to Git. The generator writes YAML to stdout by default. Use `--out configs/data/houston_sub1.yaml` to save it.
+- **F4 pilot (2026-12-20).** 4 pairs (1 train, 1 val, 2 test), EDSR 5x50 steps on V100 fp16: HR 1924x2256 at 4 m and LR 481x564 at 16 m are aligned (LR centres on 4x4 HR blocks, NaN-mask mismatch 0.4% at edges), 62% of the bbox is outside the triangular ROI, depth_scale 0.523, no edge artefacts so no bbox. Only ~1.2% of cells exceed 0.15 m; the short pilot collapsed to dry (val CSI 0.01 vs bicubic 0.14). Host data configs are written as `configs/data/*.local.yaml` (gitignored) so the deploy checkout stays clean.
+- **F5 sampling (user decision 2026-12-20).** Train with `data.sampling.min_wet_frac=0.05` (train-time patch sampling only; prepare is unaffected).
 
 ## Global Constraints
 
