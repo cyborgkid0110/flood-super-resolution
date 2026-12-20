@@ -1,5 +1,6 @@
 from collections.abc import Iterator, Mapping
 import csv
+from itertools import groupby
 import logging
 from pathlib import Path
 import re
@@ -7,7 +8,7 @@ import re
 import numpy as np
 import torch
 import torch.nn.functional as F
-from torch.utils.data import DataLoader, Dataset, Sampler
+from torch.utils.data import DataLoader, Dataset, Sampler, default_collate
 
 from floodsr.data.datasets import build_dataset
 from floodsr.data.manifest import Manifest
@@ -30,12 +31,23 @@ PSNR_CAP = 100.0  # perfect samples have infinite PSNR; cap them so they still c
 
 def make_loader(
     ds: Dataset, batch_size: int, num_workers: int, device: torch.device, drop_last: bool = False,
-    sampler: Sampler | None = None,
+    sampler: Sampler | None = None, collate_fn=None,
 ) -> DataLoader:
     workers = {"multiprocessing_context": "spawn", "persistent_workers": True} if num_workers > 0 else {}
     return DataLoader(
         ds, batch_size=batch_size, sampler=sampler, num_workers=num_workers, drop_last=drop_last,
-        pin_memory=device.type == "cuda", **workers,
+        pin_memory=device.type == "cuda", collate_fn=collate_fn, **workers,
+    )
+
+
+def _collate_eval(samples: list[dict]) -> list[dict]:
+    return [default_collate(list(group)) for _, group in groupby(samples, key=lambda s: s["lr"].shape)]
+
+
+def make_eval_loader(ds: Dataset, cfg, device: torch.device) -> DataLoader:
+    return make_loader(
+        ds, int(cfg.eval.get("batch_size", 32)), int(cfg.system.num_workers), device,
+        collate_fn=_collate_eval,
     )
 
 
@@ -43,11 +55,13 @@ def bicubic(lr: torch.Tensor, scale: int) -> torch.Tensor:
     return F.interpolate(lr, scale_factor=scale, mode="bicubic", align_corners=False)
 
 
-def eval_space(x: np.ndarray, normalizer: Normalizer) -> np.ndarray:
-    return normalizer.denormalize(x) if normalizer.kind == "depth" else np.clip(x, 0.0, 1.0)
+def eval_space(x: torch.Tensor, normalizer: Normalizer) -> torch.Tensor:
+    return normalizer.denormalize(x) if normalizer.kind == "depth" else x.clamp(0.0, 1.0)
 
 
-def sample_metrics(pred: np.ndarray, target: np.ndarray, mask: np.ndarray, normalizer: Normalizer, eval_cfg) -> dict:
+def sample_metrics(
+    pred: torch.Tensor, target: torch.Tensor, mask: torch.Tensor, normalizer: Normalizer, eval_cfg,
+) -> dict[str, torch.Tensor]:
     physical = normalizer.kind == "depth"
     return compute_metrics(
         eval_space(pred, normalizer), eval_space(target, normalizer), mask,
@@ -65,13 +79,12 @@ def _plain_meta(meta: Mapping, i: int) -> dict:
 @torch.no_grad()
 def predict_loader(model: SRModel, loader: DataLoader, *, multiple: int, device: torch.device, dtype: torch.dtype | None) -> Iterator[dict]:
     model.eval()
-    for batch in loader:
-        lr = batch["lr"].to(device, non_blocking=True)
-        with autocast_ctx(device, dtype):
-            sr = forward_padded(model, lr, multiple).float().cpu()
-        for i in range(sr.shape[0]):
-            yield {"meta": _plain_meta(batch["meta"], i), "lr": batch["lr"][i], "hr": batch["hr"][i],
-                   "mask": batch["mask"][i], "sr": sr[i]}
+    for group in loader:
+        for batch in group if isinstance(group, list) else (group,):
+            lr, hr, mask = (batch[k].to(device, non_blocking=True) for k in ("lr", "hr", "mask"))
+            with autocast_ctx(device, dtype):
+                sr = forward_padded(model, lr, multiple).float()
+            yield {"meta": batch.get("meta"), "lr": lr, "hr": hr, "mask": mask, "sr": sr}
 
 
 def _stats(name: str, values: list[float]) -> dict[str, float]:
@@ -117,25 +130,30 @@ def evaluate(cfg) -> dict:
     figure_ids = set(np.linspace(0, len(ds) - 1, n_figs).round().astype(int)) if n_figs else set()
 
     multiple = get_model_cls(spec.name).input_multiple(**spec.hparams)
-    loader = make_loader(ds, 1, int(cfg.system.num_workers), device)
+    loader = make_eval_loader(ds, cfg, device)
     dtype = amp_dtype(device, cfg.system.amp_dtype)
     rows, per_method = [], {m: {} for m in METHODS}
-    for index, s in enumerate(predict_loader(model, loader, multiple=multiple, device=device, dtype=dtype)):
-        mask = s["mask"].numpy()
-        preds = {"sr": s["sr"].numpy(), "bicubic": bicubic(s["lr"][None], spec.scale)[0].numpy()}
-        for method, pred in preds.items():
-            metrics = sample_metrics(pred, s["hr"].numpy(), mask, normalizer, cfg.eval)
-            meta = s["meta"]
-            rows.append([index, meta["event"], meta["t_index"], meta["y0"], meta["x0"], method, *metrics.values()])
-            for name, value in metrics.items():
-                per_method[method].setdefault(name, []).append(value)
-        if index in figure_ids:
-            save_comparison(
-                out_dir / "figures" / _figure_name(index, s["meta"]),
-                lr=eval_space(s["lr"].numpy(), normalizer), hr=eval_space(s["hr"].numpy(), normalizer),
-                sr=eval_space(preds["sr"], normalizer), mask=mask,
-                vmax=float(normalizer.scale) if normalizer.kind == "depth" else 1.0, title=f"{s['meta']['event']} t={s['meta']['t_index']}",
-            )
+    index = 0
+    for batch in predict_loader(model, loader, multiple=multiple, device=device, dtype=dtype):
+        preds = (batch["sr"], bicubic(batch["lr"], spec.scale))
+        scores = [sample_metrics(pred, batch["hr"], batch["mask"], normalizer, cfg.eval) for pred in preds]
+        names = list(scores[0])
+        values = torch.stack([torch.stack(tuple(score.values()), dim=1) for score in scores], dim=1)
+        for i, sample in enumerate(values.cpu().tolist()):
+            meta = _plain_meta(batch["meta"], i)
+            for method, metrics in zip(METHODS, sample):
+                rows.append([index, meta["event"], meta["t_index"], meta["y0"], meta["x0"], method, *metrics])
+                for name, value in zip(names, metrics):
+                    per_method[method].setdefault(name, []).append(value)
+            if index in figure_ids:
+                lr, hr, sr = (eval_space(batch[k][i], normalizer).cpu().numpy() for k in ("lr", "hr", "sr"))
+                save_comparison(
+                    out_dir / "figures" / _figure_name(index, meta),
+                    lr=lr, hr=hr, sr=sr, mask=batch["mask"][i].cpu().numpy(),
+                    vmax=float(normalizer.scale) if normalizer.kind == "depth" else 1.0,
+                    title=f"{meta['event']} t={meta['t_index']}",
+                )
+            index += 1
     names = list(per_method["sr"])
     _write_csv(out_dir / "per_sample.csv", ["index", "event", "t_index", "y0", "x0", "method", *names], rows)
     summary = {m: {k: _stats(k, v) for k, v in per_method[m].items()} for m in METHODS}

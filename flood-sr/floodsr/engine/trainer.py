@@ -18,7 +18,7 @@ from floodsr.data.manifest import Manifest
 from floodsr.data.scale import check_ckpt_compat, resolve_model_spec
 from floodsr.data.transforms import Normalizer
 from floodsr.engine.checkpoint import load_checkpoint, save_checkpoint
-from floodsr.engine.evaluator import PSNR_CAP, make_loader, predict_loader, sample_metrics
+from floodsr.engine.evaluator import PSNR_CAP, make_eval_loader, make_loader, predict_loader, sample_metrics
 from floodsr.engine.amp import amp_dtype, autocast_ctx
 from floodsr.engine.inference import resolve_device
 from floodsr.losses import masked_l1
@@ -71,17 +71,19 @@ def _mean_finite(values: list[float]) -> float:
 def validate(
     model, loader: DataLoader, normalizer: Normalizer, cfg, *, multiple: int, device: torch.device, dtype: torch.dtype | None
 ) -> dict:
-    loss_sum = count = 0.0
+    loss_sum = torch.zeros((), dtype=torch.float64, device=device)
+    count = torch.zeros((), dtype=torch.int64, device=device)
     psnr, ssim = [], []
-    for s in predict_loader(model, loader, multiple=multiple, device=device, dtype=dtype):
-        mask = s["mask"][None]
-        n = float(mask.sum()) * s["hr"].shape[0]
-        loss_sum += float(masked_l1(s["sr"][None], s["hr"][None], mask)) * n
+    for batch in predict_loader(model, loader, multiple=multiple, device=device, dtype=dtype):
+        sr, hr, mask = (batch[k] for k in ("sr", "hr", "mask"))
+        n = mask.bool().sum() * hr.shape[1]
+        loss_sum += masked_l1(sr, hr, mask).double() * n
         count += n
-        m = sample_metrics(s["sr"].numpy(), s["hr"].numpy(), s["mask"].numpy(), normalizer, cfg.eval)
-        psnr.append(min(m["psnr"], PSNR_CAP))
-        ssim.append(m["ssim"])
-    return {"loss": loss_sum / count if count else math.nan, "psnr": _mean_finite(psnr), "ssim": _mean_finite(ssim)}
+        metrics = sample_metrics(sr, hr, mask, normalizer, cfg.eval)
+        scores = torch.stack((metrics["psnr"].clamp_max(PSNR_CAP), metrics["ssim"])).cpu().tolist()
+        psnr.extend(scores[0])
+        ssim.extend(scores[1])
+    return {"loss": (loss_sum / count).item(), "psnr": _mean_finite(psnr), "ssim": _mean_finite(ssim)}
 
 
 def _train_epoch(model, loader, optimizer, scheduler, scaler, *, accum: int, device: torch.device, dtype: torch.dtype | None) -> tuple[float, int, float]:
@@ -152,7 +154,7 @@ def _train(cfg) -> Path:
             raise ValueError(f"train.val_max_samples must be >= 1 or null, got {val_max}")
         val_ds = Subset(val_ds, range(min(int(val_max), len(val_ds))))
     val_every = int(tcfg.get("val_every") or 1)
-    val_loader = make_loader(val_ds, 1, workers, device)
+    val_loader = make_eval_loader(val_ds, cfg, device)
 
     model = build_model({"name": spec.name, **spec.hparams}, spec.in_channels, spec.out_channels, spec.scale).to(device)
     optimizer = _build_optimizer(model, tcfg.optimizer)

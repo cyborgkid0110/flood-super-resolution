@@ -1,104 +1,89 @@
 import math
 
-import numpy as np
-from skimage.metrics import structural_similarity
+import torch
+from torch import Tensor
+import torch.nn.functional as F
 
 
-def _mse(pred: np.ndarray, target: np.ndarray, mask: np.ndarray) -> float:
-    valid = np.asarray(mask[0], dtype=bool)
-    if not valid.any():
-        return math.nan
-    error = np.subtract(pred[:, valid], target[:, valid], dtype=np.float64)
-    return float(np.mean(np.square(error)))
+def _uniform_filter(image: Tensor, win_size: int) -> Tensor:
+    radius = win_size // 2
+    for axis, kernel in ((-2, (win_size, 1)), (-1, (1, win_size))):
+        size = image.shape[axis]
+        index = torch.arange(-radius, size + radius, device=image.device)
+        # SciPy reflect repeats the edge pixel.
+        index = torch.where(index < 0, -index - 1, torch.minimum(index, 2 * size - 1 - index))
+        image = F.avg_pool2d(image.index_select(axis, index), kernel, stride=1)
+    return image
 
 
-def psnr(pred: np.ndarray, target: np.ndarray, mask: np.ndarray, data_range: float) -> float:
-    mse = _mse(pred, target, mask)
-    if mse == 0.0:
-        return math.inf
-    return 20.0 * math.log10(data_range) - 10.0 * math.log10(mse)
-
-
-def ssim(pred: np.ndarray, target: np.ndarray, mask: np.ndarray, data_range: float) -> float:
-    valid = np.asarray(mask[0], dtype=bool)
-    if not valid.any():
-        return math.nan
-    win_size = min(7, *valid.shape)
-    if win_size % 2 == 0:
-        win_size -= 1
-    scores = []
-    for pred_channel, target_channel in zip(pred, target):
-        _, ssim_map = structural_similarity(
-            np.where(valid, pred_channel, 0).astype(np.float64),
-            np.where(valid, target_channel, 0).astype(np.float64),
-            data_range=data_range,
-            win_size=win_size,
-            use_sample_covariance=win_size > 1,
-            full=True,
-        )
-        scores.append(ssim_map[valid].mean())
-    return float(np.mean(scores))
-
-
-def rmse(pred: np.ndarray, target: np.ndarray, mask: np.ndarray) -> float:
-    return math.sqrt(_mse(pred, target, mask))
-
-
-def csi(pred: np.ndarray, target: np.ndarray, mask: np.ndarray, threshold: float) -> float:
-    valid = np.asarray(mask[0], dtype=bool)
-    pred_wet = pred[:, valid] >= threshold
-    target_wet = target[:, valid] >= threshold
-    union = np.count_nonzero(pred_wet | target_wet)
-    if union == 0:
-        return math.nan
-    return np.count_nonzero(pred_wet & target_wet) / union
-
-
-def _depth_class(values: np.ndarray, bounds: tuple[float, float]) -> np.ndarray:
-    lower, upper = bounds
-    return (values >= lower).astype(np.intp) + (values > upper)
+def _ssim(pred: Tensor, target: Tensor, valid: Tensor, count: Tensor, data_range: float) -> Tensor:
+    win_size = min(7, *pred.shape[-2:])
+    win_size -= (win_size + 1) % 2
+    if win_size == 1:
+        mean_pred, mean_target = pred, target
+        covariance_term = 1.0
+    else:
+        mean_pred = _uniform_filter(pred, win_size)
+        mean_target = _uniform_filter(target, win_size)
+        n = win_size**2
+        norm = n / (n - 1)
+        var_pred = norm * (_uniform_filter(pred.square(), win_size) - mean_pred.square())
+        var_target = norm * (_uniform_filter(target.square(), win_size) - mean_target.square())
+        covar = norm * (_uniform_filter(pred * target, win_size) - mean_pred * mean_target)
+        c2 = (0.03 * data_range)**2
+        covariance_term = (2 * covar + c2) / (var_pred + var_target + c2)
+    c1 = (0.01 * data_range)**2
+    luminance = (2 * mean_pred * mean_target + c1) / (mean_pred.square() + mean_target.square() + c1)
+    return (luminance * covariance_term).masked_fill(~valid, 0).sum(dim=(1, 2, 3)) / count
 
 
 def depth_confusion(
-    pred: np.ndarray,
-    target: np.ndarray,
-    mask: np.ndarray,
-    bounds: tuple[float, float] = (0.15, 0.30),
-) -> np.ndarray:
-    valid = np.asarray(mask[0], dtype=bool)
-    target_class = _depth_class(target[:, valid], bounds)
-    pred_class = _depth_class(pred[:, valid], bounds)
-    pairs = target_class.ravel() * 3 + pred_class.ravel()
-    return np.bincount(pairs, minlength=9).reshape(3, 3)
+    pred: Tensor, target: Tensor, mask: Tensor, bounds: tuple[float, float] = (0.15, 0.30),
+) -> Tensor:
+    lower, upper = bounds
+    target_class = (target >= lower).long() + (target > upper)
+    pred_class = (pred >= lower).long() + (pred > upper)
+    pairs = (target_class * 3 + pred_class).flatten(1)
+    valid = mask.bool().expand_as(pred).reshape_as(pairs)
+    counts = pairs.new_zeros((len(pred), 9))
+    return counts.scatter_add_(1, pairs, valid.long()).reshape(-1, 3, 3)
 
 
-def class_recall(conf: np.ndarray) -> np.ndarray:
-    totals = conf.sum(axis=1)
-    return np.divide(conf.diagonal(), totals, out=np.full(3, np.nan), where=totals != 0)
+def class_recall(conf: Tensor) -> Tensor:
+    return conf.diagonal(dim1=-2, dim2=-1).double() / conf.sum(dim=-1)
 
 
 def compute_metrics(
-    pred: np.ndarray,
-    target: np.ndarray,
-    mask: np.ndarray,
+    pred: Tensor,
+    target: Tensor,
+    mask: Tensor,
     *,
     data_range: float,
     physical: bool,
     wet_threshold: float,
     bounds: tuple[float, float],
-) -> dict[str, float]:
-    """Use the same units for depths and data_range, with metres required in physical mode."""
+) -> dict[str, Tensor]:
+    """Score BCHW tiles in the same units as data_range, with metres required in physical mode."""
+    valid = mask.bool()
+    dims = (1, 2, 3)
+    count = valid.sum(dim=dims) * pred.shape[1]
+    # SSIM subtracts local moments and needs float64 for nearly constant windows.
+    pred_valid = pred.double().masked_fill(~valid, 0)
+    target_valid = target.double().masked_fill(~valid, 0)
+    mse = (pred_valid - target_valid).square().sum(dim=dims) / count
     result = {
-        "psnr": psnr(pred, target, mask, data_range),
-        "ssim": ssim(pred, target, mask, data_range),
+        "psnr": 20.0 * math.log10(data_range) - 10.0 * mse.log10(),
+        "ssim": _ssim(pred_valid, target_valid, valid, count, data_range),
     }
     if physical:
-        recall = class_recall(depth_confusion(pred, target, mask, bounds))
+        pred_wet = (pred >= wet_threshold) & valid
+        target_wet = (target >= wet_threshold) & valid
+        recall = class_recall(depth_confusion(pred, target, valid, bounds))
         result.update(
-            rmse=rmse(pred, target, mask),
-            csi=csi(pred, target, mask, wet_threshold),
-            recall_non=float(recall[0]),
-            recall_mild=float(recall[1]),
-            recall_severe=float(recall[2]),
+            rmse=mse.sqrt(),
+            csi=(pred_wet & target_wet).sum(dim=dims).double() / (pred_wet | target_wet).sum(dim=dims),
+            recall_non=recall[:, 0],
+            recall_mild=recall[:, 1],
+            recall_severe=recall[:, 2],
         )
     return result

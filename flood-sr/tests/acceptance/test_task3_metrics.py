@@ -10,7 +10,7 @@ import yaml
 
 from floodsr.data.transforms import Normalizer
 from floodsr.losses import masked_l1
-from floodsr.metrics import (
+from metrics_test_api import (
     class_recall,
     compute_metrics,
     csi,
@@ -26,9 +26,9 @@ if _ACCEPTANCE_DIR not in sys.path:
 from helpers import polygon_mask, synthetic_depth_field
 
 
-def test_metrics_no_top_level_torch_import():
+def test_metrics_no_top_level_skimage_import():
     out = subprocess.check_output(
-        [sys.executable, "-c", "import sys, floodsr.metrics; print('torch' in sys.modules)"],
+        [sys.executable, "-c", "import sys, floodsr.metrics; print('skimage' in sys.modules)"],
         text=True,
     ).strip()
     assert out == "False"

@@ -1,11 +1,15 @@
 import csv
+from pathlib import Path
 
+import numpy as np
 import pytest
+import torch
 
 from engine_fixtures import TINY_RCAN, make_cfg, make_grid_manifest, make_png_manifest, save_manifest
 from floodsr.engine import evaluator, trainer
 from floodsr.data.manifest import Manifest
 from floodsr.errors import CompatibilityError
+from floodsr.io.png import write_png
 from floodsr.utils.runs import manifest_path
 
 
@@ -40,6 +44,70 @@ def test_evaluate_outputs_grid(tmp_path):
     evaluator.evaluate(cfg)
     metrics = {r["metric"] for r in read_rows(run / "eval_val" / "summary.csv")}
     assert metrics == {"psnr", "ssim", "rmse", "csi", "recall_non", "recall_mild", "recall_severe"}
+
+
+@pytest.mark.parametrize("grid", [False, True])
+def test_validation_batch_size_preserves_metrics_and_output_order(tmp_path, grid, monkeypatch):
+    cfg, _ = trained(tmp_path, grid=grid)
+    sizes = []
+    original = evaluator.forward_padded
+
+    def record_batch(model, lr, multiple):
+        sizes.append(lr.shape[0])
+        return original(model, lr, multiple)
+
+    monkeypatch.setattr(evaluator, "forward_padded", record_batch)
+    ckpt = evaluator.load_checkpoint(cfg.ckpt)
+    model, _ = evaluator.model_from_checkpoint(ckpt)
+    normalizer = evaluator.Normalizer.from_dict(ckpt["normalizer"])
+    manifest = Manifest.load(manifest_path(cfg))
+    ds = evaluator.build_dataset(manifest, "val", cfg.data, train=False)
+    device = torch.device("cpu")
+    results = []
+    for size in (1, 32):
+        cfg.eval.batch_size = size
+        cfg.output = str(tmp_path / str(size))
+        expected_sizes = [1] * len(ds) if size == 1 else [len(ds)]
+        loader = evaluator.make_eval_loader(ds, cfg, device)
+        start = len(sizes)
+        validation = trainer.validate(model, loader, normalizer, cfg, multiple=5, device=device, dtype=None)
+        assert sizes[start:] == expected_sizes
+        start = len(sizes)
+        result = evaluator.evaluate(cfg)
+        assert sizes[start:] == expected_sizes
+        out = Path(result["out_dir"])
+        results.append((validation, read_rows(out / "per_sample.csv"), read_rows(out / "summary.csv"),
+                        sorted(p.name for p in (out / "figures").glob("*.png"))))
+    first, batched = results
+    assert batched[0] == pytest.approx(first[0], rel=1e-6, abs=1e-6)
+    for expected_rows, actual_rows in zip(first[1:3], batched[1:3]):
+        assert len(expected_rows) == len(actual_rows)
+        for expected, actual in zip(expected_rows, actual_rows):
+            assert list(actual) == list(expected)
+            for key in expected:
+                if key in {"index", "event", "t_index", "y0", "x0", "method", "metric", "n"}:
+                    assert actual[key] == expected[key]
+                else:
+                    assert float(actual[key]) == pytest.approx(float(expected[key]), abs=1e-5, nan_ok=True)
+    assert batched[3] == first[3]
+
+
+def test_evaluate_keeps_mixed_png_sizes_in_manifest_order(tmp_path):
+    cfg, run = trained(tmp_path, grid=False)
+    path = manifest_path(cfg)
+    manifest = Manifest.load(path)
+    entries = []
+    for i, size in enumerate((8, 9, 9, 8)):
+        lr, hr = tmp_path / f"mixed_lr{i}.png", tmp_path / f"mixed_hr{i}.png"
+        write_png(lr, np.full((3, size, size), i, dtype=np.uint8))
+        write_png(hr, np.full((3, size * 2, size * 2), i, dtype=np.uint8))
+        entries.append({"name": f"mixed{i}", "lr": str(lr), "hr": str(hr)})
+    manifest.splits["val"] = entries
+    manifest.save(path)
+    cfg.eval.save_figures = 0
+    evaluator.evaluate(cfg)
+    per_sample = read_rows(run / "eval_val" / "per_sample.csv")
+    assert [row["event"] for row in per_sample] == [f"mixed{i}" for i in range(4) for _ in range(2)]
 
 
 def test_bicubic_matches_interpolate(tmp_path):
@@ -79,7 +147,9 @@ def test_stats_cap_psnr_and_count_every_sample():
 def test_summary_counts_perfect_samples(tmp_path, monkeypatch):
     cfg, run = trained(tmp_path, grid=False)
     real = evaluator.sample_metrics
-    monkeypatch.setattr(evaluator, "sample_metrics", lambda *a, **k: {**real(*a, **k), "psnr": float("inf")})
+    monkeypatch.setattr(evaluator, "sample_metrics", lambda *a, **k: {
+        **real(*a, **k), "psnr": a[0].new_full((len(a[0]),), float("inf")),
+    })
     rows = {(r["method"], r["metric"]): r for r in read_rows(_eval_out(cfg) / "summary.csv")}
     assert float(rows["sr", "psnr"]["mean"]) == 100.0 and rows["sr", "psnr"]["n"] == "2"
 

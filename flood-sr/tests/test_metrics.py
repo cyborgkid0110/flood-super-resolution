@@ -4,7 +4,44 @@ import torch
 from skimage.metrics import structural_similarity
 
 from floodsr.losses import masked_l1
-from floodsr.metrics import class_recall, compute_metrics, csi, depth_confusion, psnr, rmse, ssim
+from floodsr import metrics
+import metrics_oracle
+from metrics_test_api import class_recall, compute_metrics, csi, depth_confusion, psnr, rmse, ssim
+
+
+@pytest.mark.parametrize("height,width,channels", [(3, 3, 3), (7, 7, 1), (8, 11, 3), (256, 256, 1)])
+def test_batched_metrics_match_numpy_oracle(height, width, channels):
+    rng = np.random.default_rng(12)
+    shape = (6, channels, height, width)
+    if height == 256:
+        lr = torch.from_numpy(rng.uniform(0, 1, (6, channels, 64, 64)).astype(np.float32))
+        pred = torch.nn.functional.interpolate(lr, scale_factor=4, mode="bicubic", align_corners=False).numpy()
+    else:
+        pred = rng.uniform(0, 1, shape).astype(np.float32)
+    target = rng.uniform(0, 1, shape).astype(np.float32)
+    mask = rng.random((6, 1, height, width)) > 0.15
+    mask[0, :, 0] = mask[0, :, -1] = False
+    mask[0, :, :, 0] = mask[0, :, :, -1] = False
+    mask[1] = False
+    mask[2:] = True
+    pred[2] = target[2] = 0
+    pred[3] = 0.9
+    target[3] = 0.91
+    pred[4, :, 0, :3] = np.array([0.15, 0.30, np.nextafter(np.float32(0.30), np.float32(1))])
+    target[4] = pred[4]
+    pred[~np.broadcast_to(mask, shape)] = target[~np.broadcast_to(mask, shape)] = np.nan
+    options = dict(data_range=1.0, physical=True, wet_threshold=0.15, bounds=(0.15, 0.30))
+    tensors = tuple(torch.from_numpy(x) for x in (pred, target, mask))
+    actual = metrics.compute_metrics(*tensors, **options)
+    confusion = metrics.depth_confusion(*tensors)
+    for i in range(len(pred)):
+        expected = metrics_oracle.compute_metrics(pred[i], target[i], mask[i], **options)
+        np.testing.assert_allclose(actual["ssim"][i], expected["ssim"], rtol=0, atol=1e-5)
+        np.testing.assert_allclose(actual["psnr"][i], expected["psnr"], rtol=0, atol=1e-4)
+        np.testing.assert_allclose(actual["rmse"][i], expected["rmse"], rtol=1e-6, atol=0)
+        for name in ("csi", "recall_non", "recall_mild", "recall_severe"):
+            np.testing.assert_equal(actual[name][i].item(), expected[name])
+        np.testing.assert_array_equal(confusion[i], metrics_oracle.depth_confusion(pred[i], target[i], mask[i]))
 
 
 def test_psnr_known():

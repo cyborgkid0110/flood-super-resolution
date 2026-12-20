@@ -27,6 +27,7 @@ train:
     patience: 20
 
 eval:
+  batch_size: 32
   wet_threshold: 0.15
   depth_classes: [0.15, 0.30]
   save_figures: 8
